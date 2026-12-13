@@ -5,12 +5,12 @@ on:
   workflow_dispatch:
     inputs:
       CODENAME:
-        description: 'Device Codename (munch)'
-        default: 'munch'
+        description: 'Device Codename'
+        default: 'alioth'
         required: true
         type: choice
         options:
-          - munch
+          - alioth
       ROM:
         description: 'ROM Type (MIUI/AOSP)'
         default: 'MIUI'
@@ -30,7 +30,7 @@ on:
   workflow_call:
     inputs:
       CODENAME:
-        description: 'Device Codename (munch)'
+        description: 'Device Codename'
         required: true
         type: string
       ROM:
@@ -58,7 +58,7 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@v4
       with:
-        ref: 'munch'
+        ref: 'main' # GANTI KE MAIN KARENA KAMU PUSH KE MAIN
         fetch-depth: 1
         submodules: 'recursive'
 
@@ -81,13 +81,7 @@ jobs:
         wget "$CLANG_URL" -qO "clang.tar.gz"
         mkdir clang && tar -xvf clang.tar.gz -C clang && rm -rf clang.tar.gz
 
-        # Setup backslashxx/KernelSU
-        curl -LSs "https://raw.githubusercontent.com/backslashxx/KernelSU/master/kernel/setup.sh" | bash
-
-        # Let's make the version consist with KowSU
-        count=$(gh api "repos/KOWX712/KernelSU/commits?per_page=1" --include --silent 2>/dev/null | grep -i '^link:' | jq -Rr 'capture("page=(?<count>[0-9]+)>; rel=\"last\"").count')
-        version=$(( count + 30000 ))
-        [ -n $count ] && sed -i "s/-DKSU_VERSION=.*/-DKSU_VERSION=$version/" KernelSU/kernel/Makefile
+        # HAPUS BAGIAN KERNELSU SETUP KARENA UDAH DI PUSH DARI LOKAL
 
     - name: Build kernel
       run: |
@@ -95,7 +89,7 @@ jobs:
         DIR=$(readlink -f .)
         MAIN=$(readlink -f ${DIR}/..)
         ZIMAGE_DIR="$(pwd)/out/arch/arm64/boot"
-        KERNEL_DEFCONFIG=munch_defconfig
+        KERNEL_DEFCONFIG=alioth_defconfig # GANTI KE ALIOTH
         LINKER="lld"
         MAKE="./makeparallel"
         BUILD_START=$(date +"%s")
@@ -108,13 +102,11 @@ jobs:
         export SUBARCH=arm64
         export KBUILD_COMPILER_STRING="$($DIR/clang/bin/clang --version | head -n 1 | perl -pe 's/\(http.*?\)//gs' | sed -e 's/  */ /g' -e 's/[[:space:]]*$//')"
 
-        # Set ROM variables
+        # Set ROM variables (Bagian modifikasi layar munch sudah dihapus)
         if [[ "${{ env.ROM }}" == "MIUI" ]]; then
-          echo -e "\e[31mChanging panel dimensions for HyperOS...\e[0m"
-          sed -i 's/qcom,mdss-pan-physical-width-dimension = <70>;$/qcom,mdss-pan-physical-width-dimension = <695>;/' arch/arm64/boot/dts/vendor/qcom/dsi-panel-l11r-38-08-0a-dsc-cmd.dtsi
-          sed -i 's/qcom,mdss-pan-physical-height-dimension = <155>;$/qcom,mdss-pan-physical-height-dimension = <1546>;/' arch/arm64/boot/dts/vendor/qcom/dsi-panel-l11r-38-08-0a-dsc-cmd.dtsi
+          echo -e "\e[31mBuilding for MIUI/HyperOS...\e[0m"
         elif [[ "${{ env.ROM }}" == "AOSP" ]]; then
-          echo -e "\e[32mNo modifications needed for AOSP.\e[0m"
+          echo -e "\e[32mBuilding for AOSP...\e[0m"
         else
           echo "Invalid ROM type. Please use 'MIUI' or 'AOSP'."
           exit 1
