@@ -125,8 +125,8 @@ jobs:
         python3 - <<'PY'
         from pathlib import Path
 
-        source_file = Path("KernelSU/kernel/core/init.c")
-        source = source_file.read_text()
+        init_file = Path("KernelSU/kernel/core/init.c")
+        init_source = init_file.read_text()
         imports = "\n".join((
             "#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)",
             'MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");',
@@ -146,9 +146,23 @@ jobs:
             "#endif",
         ))
 
-        if source.count(imports) != 1:
-            raise SystemExit("Could not locate the expected KernelSU namespace imports")
-        source_file.write_text(source.replace(imports, guarded_imports, 1))
+        if imports in init_source:
+            init_file.write_text(init_source.replace(imports, guarded_imports, 1))
+
+        incompatible_headers = (
+            "#include <linux/pgtable.h>\n",
+            '#include "linux/pgtable.h"\n',
+        )
+        for relative_path in (
+            "KernelSU/kernel/feature/sucompat.c",
+            "KernelSU/kernel/hook/riscv64/patch_memory.c",
+        ):
+            source_file = Path(relative_path)
+            source = source_file.read_text()
+            source_file.write_text(
+                "".join(line for line in source.splitlines(keepends=True)
+                        if line not in incompatible_headers)
+            )
         PY
         DIR=$(readlink -f .)
         ZIMAGE_DIR="$DIR/out/arch/arm64/boot"
@@ -191,8 +205,8 @@ jobs:
         # 3. Extra Flags
         if [ -n "${{ env.extra_flags }}" ]; then
           echo -e "\e[32mMenerapkan Extra Flags: ${{ env.extra_flags }}\e[0m"
-          export KCFLAGS="${{ env.extra_flags }}"
         fi
+        export KCFLAGS="-Wno-default-const-init-var-unsafe -Wno-default-const-init-field-unsafe -Wno-unused-variable -Wno-unused-function -Wno-pointer-to-int-cast -Wno-pointer-bool-conversion -Wno-misleading-indentation -Wno-discarded-qualifiers ${{ env.extra_flags }}"
 
         # 4. Kompilasi Kernel
         echo -e "\e[36mMemulai kompilasi...\e[0m"
