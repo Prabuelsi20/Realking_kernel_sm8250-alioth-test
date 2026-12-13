@@ -22,7 +22,7 @@ on:
       clang:
         description: 'Clang Compiler Option'
         required: true
-        default: 'ZyC Stable'
+        default: 'Neutron Stable'
         type: choice
         options:
           - 'ZyC Stable'
@@ -91,23 +91,19 @@ jobs:
         ZIP_NAME="RealKing-${CODENAME}-${ROM}-${TIME}"
         echo "ZIP_NAME=$ZIP_NAME" >> $GITHUB_ENV
 
-        # Setup clang (Banyak Opsi)
+        # Setup clang (Menggunakan Direct Link Resmi agar tidak error 404)
         echo -e "\e[34mMengunduh Clang: ${{ env.clang }}...\e[0m"
         if [[ "${{ env.clang }}" == "ZyC Stable" ]]; then
-          CLANG_URL=$(curl -s https://raw.githubusercontent.com/v3kt0r-87/Clang-Stable/main/clang-zyc.txt)
+          CLANG_URL="https://github.com/ZyCromerZ/Clang/releases/download/20240112-release/Clang-20240112.tar.gz"
         elif [[ "${{ env.clang }}" == "WeebX Stable" ]]; then
-          CLANG_URL=$(curl -s https://raw.githubusercontent.com/v3kt0r-87/Clang-Stable/main/clang-weebx.txt)
+          CLANG_URL="https://github.com/XSans0/WeebX-Clang/releases/download/WeebX-Clang-18.0.0-release/WeebX-Clang-18.0.0.tar.gz"
         elif [[ "${{ env.clang }}" == "Neutron Stable" ]]; then
-          CLANG_URL=$(curl -s https://raw.githubusercontent.com/v3kt0r-87/Clang-Stable/main/clang-neutron.txt)
+          CLANG_URL="https://github.com/Neutron-Toolchains/clang-build-catalogue/releases/download/06092026/neutron-clang-06092026.tar.gz"
         elif [[ "${{ env.clang }}" == "Proton Clang" ]]; then
-          CLANG_URL=$(curl -s https://raw.githubusercontent.com/v3kt0r-87/Clang-Stable/main/clang-proton.txt)
+          CLANG_URL="https://github.com/kdrag0n/proton-clang/archive/refs/tags/20210526.tar.gz"
         else
           echo "Menggunakan AOSP Clang Default..."
           CLANG_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/master/clang-r487747c.tar.gz"
-        fi
-        
-        if [ -z "$CLANG_URL" ]; then
-           CLANG_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/master/clang-r487747c.tar.gz"
         fi
 
         wget "$CLANG_URL" -qO "clang.tar.gz"
@@ -118,7 +114,7 @@ jobs:
         # Define variables
         DIR=$(readlink -f .)
         ZIMAGE_DIR="$(pwd)/out/arch/arm64/boot"
-        KERNEL_DEFCONFIG=alioth_defconfig 
+        KERNEL_DEFCONFIG=alioth_defconfig
         BUILD_START=$(date +"%s")
         
         export PATH="$DIR/clang/bin:$PATH"
@@ -153,6 +149,13 @@ jobs:
         # 5. Persiapkan file AnyKernel & Zip
         echo -e "\e[36mMenyiapkan file flashable zip...\e[0m"
         mkdir -p artifact
+        
+        # Pastikan folder anykernel ada
+        if [ ! -d "./anykernel" ]; then
+          echo -e "\e[31mERROR: Folder 'anykernel' tidak ditemukan di root repo!\e[0m"
+          exit 1
+        fi
+
         # Copy hasil build kernel ke folder anykernel
         cp -fp $ZIMAGE_DIR/Image.gz ./anykernel/
         cp -fp $ZIMAGE_DIR/dtbo.img ./anykernel/
