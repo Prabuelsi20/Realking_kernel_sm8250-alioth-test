@@ -163,6 +163,18 @@ jobs:
                 "".join(line for line in source.splitlines(keepends=True)
                         if line not in incompatible_headers)
             )
+
+        for relative_path in (
+            "KernelSU/kernel/hook/arm64/patch_memory.c",
+            "KernelSU/kernel/hook/riscv64/patch_memory.c",
+            "KernelSU/kernel/hook/x86_64/patch_memory.c",
+        ):
+            source_file = Path(relative_path)
+            source = source_file.read_text()
+            source_file.write_text(source.replace(
+                "copy_to_kernel_nofault",
+                "probe_kernel_write",
+            ))
         PY
         DIR=$(readlink -f .)
         ZIMAGE_DIR="$DIR/out/arch/arm64/boot"
