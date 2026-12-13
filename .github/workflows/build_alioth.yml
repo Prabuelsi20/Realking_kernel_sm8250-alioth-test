@@ -80,7 +80,7 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@v4
       with:
-        ref: 'main' # SUDAH DIPERBAIKI: Checkout ke branch main
+        ref: 'main'
         fetch-depth: 1
         submodules: 'recursive'
 
@@ -102,12 +102,10 @@ jobs:
         elif [[ "${{ env.clang }}" == "Proton Clang" ]]; then
           CLANG_URL=$(curl -s https://raw.githubusercontent.com/v3kt0r-87/Clang-Stable/main/clang-proton.txt)
         else
-          # Fallback ke AOSP Clang jika pilihan tidak valid
           echo "Menggunakan AOSP Clang Default..."
           CLANG_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/master/clang-r487747c.tar.gz"
         fi
         
-        # Jika URL dari v3kt0r gagal, fallback ke AOSP
         if [ -z "$CLANG_URL" ]; then
            CLANG_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/master/clang-r487747c.tar.gz"
         fi
@@ -115,14 +113,12 @@ jobs:
         wget "$CLANG_URL" -qO "clang.tar.gz"
         mkdir clang && tar -xvf clang.tar.gz -C clang && rm -rf clang.tar.gz
 
-        # NOTE: Setup KernelSU dari lokal DIHAPUS agar tidak menimpa re-noroi milikmu.
-
     - name: Build kernel
       run: |
         # Define variables
         DIR=$(readlink -f .)
         ZIMAGE_DIR="$(pwd)/out/arch/arm64/boot"
-        KERNEL_DEFCONFIG=alioth_defconfig # SUDAH DIPERBAIKI
+        KERNEL_DEFCONFIG=alioth_defconfig 
         BUILD_START=$(date +"%s")
         
         export PATH="$DIR/clang/bin:$PATH"
@@ -134,22 +130,17 @@ jobs:
         make $KERNEL_DEFCONFIG O=out CC=clang
 
         # 2. Logika Optimasi LTO (Advanced)
-        # LTO (Link Time Optimization) menganalisis kode secara menyeluruh untuk performa lebih baik.
         echo -e "\e[33mMenerapkan konfigurasi LTO: ${{ env.lto_mode }}\e[0m"
         if [[ "${{ env.lto_mode }}" == "Full LTO (Max Performance, Risiko Bootloop)" ]]; then
-          # Full LTO: Performa maksimal, tapi waktu build lama & rawan error di kernel lama
           ./scripts/config --file out/.config -d LTO_NONE -e LTO_CLANG -e LTO_CLANG_FULL
         elif [[ "${{ env.lto_mode }}" == "ThinLTO (Rekomendasi Gaming)" ]]; then
-          # ThinLTO: Titik seimbang terbaik. Performa tinggi, build lebih cepat, lebih stabil.
           ./scripts/config --file out/.config -d LTO_NONE -e LTO_CLANG -e LTO_CLANG_THIN
         else
-          # No LTO: Paling stabil, performa standar.
           ./scripts/config --file out/.config -e LTO_NONE -d LTO_CLANG
         fi
         make olddefconfig O=out CC=clang
 
         # 3. Extra Flags (Gaming Tweaks)
-        # Contoh: -O3 (optimasi agresif), -mllvm -polly (optimasi loop untuk cache CPU)
         if [ -n "${{ env.extra_flags }}" ]; then
           echo -e "\e[32mMenerapkan Extra Flags: ${{ env.extra_flags }}\e[0m"
           export KCFLAGS="${{ env.extra_flags }}"
@@ -159,16 +150,25 @@ jobs:
         echo -e "\e[36mMemulai kompilasi...\e[0m"
         make -j$(nproc --all) O=out CC=clang ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- NM=llvm-nm OBJDUMP=llvm-objdump STRIP=llvm-strip
 
-        # 5. Prepare artifact directory
+        # 5. Persiapkan file AnyKernel & Zip
+        echo -e "\e[36mMenyiapkan file flashable zip...\e[0m"
         mkdir -p artifact
-        cp -fp $ZIMAGE_DIR/Image.gz artifact
-        cp -fp $ZIMAGE_DIR/dtbo.img artifact
-        cp -fp $ZIMAGE_DIR/dtb artifact
-        cp -rp ./anykernel/* artifact
+        # Copy hasil build kernel ke folder anykernel
+        cp -fp $ZIMAGE_DIR/Image.gz ./anykernel/
+        cp -fp $ZIMAGE_DIR/dtbo.img ./anykernel/
+        cp -fp $ZIMAGE_DIR/dtb ./anykernel/
+        
+        # Pindah ke folder anykernel dan zip isinya
+        cd ./anykernel
+        zip -r9 "../$ZIP_NAME.zip" *
+        cd ..
+        
+        # Pindahkan zip ke folder artifact
+        mv $ZIP_NAME.zip artifact/
 
     - name: Upload Kernel Artifact
       uses: actions/upload-artifact@v4
       with:
         name: ${{ env.ZIP_NAME }}
-        path: artifact
+        path: artifact/*.zip
         include-hidden-files: true
