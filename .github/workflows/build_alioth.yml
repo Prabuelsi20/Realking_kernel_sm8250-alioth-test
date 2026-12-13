@@ -76,221 +76,222 @@ jobs:
       extra_flags: ${{ inputs.extra_flags || github.event.inputs.extra_flags }}
 
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v4
-      with:
-        ref: 'main'
-        fetch-depth: 1
-        submodules: 'recursive'
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: 'main'
+          fetch-depth: 1
+          submodules: 'recursive'
 
-    - name: Install Dependencies
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev libssl-dev lld python3 python-is-python3 tar unzip wget zip zstd binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev libssl-dev lld python3 python-is-python3 tar unzip wget zip zstd binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
 
-    - name: Set up Clang & Environment
-      run: |
-        set -e
-        TIME="$(date "+%Y%m%d%H%M")"
-        ZIP_NAME="RealKing-${CODENAME}-${ROM}-${TIME}"
-        echo "ZIP_NAME=$ZIP_NAME" >> $GITHUB_ENV
+      - name: Set up Clang & Environment
+        run: |
+          set -e
+          TIME="$(date "+%Y%m%d%H%M")"
+          ZIP_NAME="RealKing-${CODENAME}-${ROM}-${TIME}"
+          echo "ZIP_NAME=$ZIP_NAME" >> $GITHUB_ENV
 
-        mkdir -p clang
-        echo -e "\e[34mMengunduh Clang: ${{ env.clang }}...\e[0m"
+          mkdir -p clang
+          echo -e "\e[34mMengunduh Clang: ${{ env.clang }}...\e[0m"
 
-        if [[ "${{ env.clang }}" == "Neutron Stable" ]]; then
-          cd clang
-          bash <(curl -s "https://raw.githubusercontent.com/Neutron-Toolchains/antman/main/antman") -S
+          if [[ "${{ env.clang }}" == "Neutron Stable" ]]; then
+            cd clang
+            bash <(curl -s "https://raw.githubusercontent.com/Neutron-Toolchains/antman/main/antman") -S
+            cd ..
+          elif [[ "${{ env.clang }}" == "ZyC Latest" ]]; then
+            CLANG_URL=$(curl -s https://api.github.com/repos/ZyCromerZ/Clang/releases/latest | grep "browser_download_url.*tar.gz" | cut -d '"' -f 4)
+            wget --fail -q "$CLANG_URL" -O clang.tar.gz
+            tar -xzf clang.tar.gz -C clang && rm -f clang.tar.gz
+          else
+            # AOSP Clang r487747c
+            CLANG_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r487747c.tar.gz"
+            wget --fail -q "$CLANG_URL" -O clang.tar.gz
+            tar -xzf clang.tar.gz -C clang && rm -f clang.tar.gz
+          fi
+
+          if [ ! -f "./clang/bin/clang" ]; then
+            echo -e "\e[31mERROR: Binary clang tidak ditemukan di ./clang/bin/clang!\e[0m"
+            exit 1
+          fi
+          ./clang/bin/clang --version
+
+      - name: Build Kernel
+        run: |
+          set -e
+          python3 - <<'PY'
+          from pathlib import Path
+
+          init_file = Path("KernelSU/kernel/core/init.c")
+          init_source = init_file.read_text()
+          imports = "\n".join((
+              "#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)",
+              'MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");',
+              'MODULE_IMPORT_NS("ANDROID_GKI_VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");',
+              "#else",
+              "MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);",
+              "#endif",
+          ))
+          guarded_imports = "\n".join((
+              "#if defined(MODULE_IMPORT_NS)",
+              "#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)",
+              'MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");',
+              'MODULE_IMPORT_NS("ANDROID_GKI_VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");',
+              "#else",
+              "MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);",
+              "#endif",
+              "#endif",
+          ))
+
+          if imports in init_source:
+              init_file.write_text(init_source.replace(imports, guarded_imports, 1))
+
+          incompatible_headers = (
+              "#include <linux/pgtable.h>\n",
+              '#include "linux/pgtable.h"\n',
+          )
+          for relative_path in (
+              "KernelSU/kernel/feature/sucompat.c",
+              "KernelSU/kernel/hook/riscv64/patch_memory.c",
+          ):
+              source_file = Path(relative_path)
+              source = source_file.read_text()
+              source_file.write_text(
+                  "".join(line for line in source.splitlines(keepends=True)
+                          if line not in incompatible_headers)
+              )
+
+          for relative_path in (
+              "KernelSU/kernel/hook/arm64/patch_memory.c",
+              "KernelSU/kernel/hook/riscv64/patch_memory.c",
+              "KernelSU/kernel/hook/x86_64/patch_memory.c",
+          ):
+              source_file = Path(relative_path)
+              source = source_file.read_text()
+              source_file.write_text(source.replace(
+                  "copy_to_kernel_nofault",
+                  "probe_kernel_write",
+              ))
+
+          file_wrapper = Path("KernelSU/kernel/infra/file_wrapper.c")
+          source = file_wrapper.read_text()
+          iopoll_block = """#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
+          static int ksu_wrapper_iopoll(struct kiocb *kiocb, struct io_comp_batch *icb, unsigned int v)
+          {
+              struct ksu_file_wrapper *data = kiocb->ki_filp->private_data;
+              struct file *orig = data->orig;
+              kiocb->ki_filp = orig;
+              return orig->f_op->iopoll(kiocb, icb, v);
+          }
+          #else
+          static int ksu_wrapper_iopoll(struct kiocb *kiocb, bool spin)
+          {
+              struct ksu_file_wrapper *data = kiocb->ki_filp->private_data;
+              struct file *orig = data->orig;
+              kiocb->ki_filp = orig;
+              return orig->f_op->iopoll(kiocb, spin);
+          }
+          #endif
+
+          """
+          source = source.replace(iopoll_block, "")
+          source = source.replace(
+              "    p->ops.iopoll = fp->f_op->iopoll ? ksu_wrapper_iopoll : NULL;\n",
+              "",
+          )
+
+          remap_start = "static loff_t ksu_wrapper_remap_file_range"
+          remap_pos = source.find(remap_start)
+          if remap_pos >= 0:
+              remap_end = source.find("\n}\n", remap_pos)
+              if remap_end >= 0:
+                  source = source[:remap_pos] + source[remap_end + 3:]
+          source = source.replace(
+              "    p->ops.remap_file_range = fp->f_op->remap_file_range ? ksu_wrapper_remap_file_range : NULL;\n",
+              "",
+          )
+          source = source.replace(
+              "    error = security_inode_init_security_anon(inode, &qname, context_inode);\n",
+              "    error = 0;\n",
+          )
+          file_wrapper.write_text(source)
+          PY
+
+          DIR=$(readlink -f .)
+          ZIMAGE_DIR="$DIR/out/arch/arm64/boot"
+          KERNEL_DEFCONFIG=alioth_defconfig
+
+          export PATH="$DIR/clang/bin:$PATH"
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export KBUILD_COMPILER_STRING="$($DIR/clang/bin/clang --version | head -n 1 | perl -pe 's/\(http.*?\)//gs' | sed -e 's/  */ /g' -e 's/[[:space:]]*$//')"
+
+          MAKE_ARGS=(
+            O=out
+            ARCH=arm64
+            CC=clang
+            LD=ld.lld
+            AR=llvm-ar
+            NM=llvm-nm
+            OBJCOPY=llvm-objcopy
+            OBJDUMP=llvm-objdump
+            STRIP=llvm-strip
+            CLANG_TRIPLE=aarch64-linux-gnu-
+            CROSS_COMPILE=aarch64-linux-gnu-
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+          )
+
+          # 1. Konfigurasi Dasar
+          make "${MAKE_ARGS[@]}" $KERNEL_DEFCONFIG
+
+          # 2. Logika Optimasi LTO
+          echo -e "\e[33mMenerapkan konfigurasi LTO: ${{ env.lto_mode }}\e[0m"
+          if [[ "${{ env.lto_mode }}" == "Full LTO (Max Performance, Risiko Bootloop)" ]]; then
+            ./scripts/config --file out/.config -d LTO_NONE -e LTO_CLANG -e LTO_CLANG_FULL
+          elif [[ "${{ env.lto_mode }}" == "ThinLTO (Rekomendasi Gaming)" ]]; then
+            ./scripts/config --file out/.config -d LTO_NONE -e LTO_CLANG -e LTO_CLANG_THIN
+          else
+            ./scripts/config --file out/.config -e LTO_NONE -d LTO_CLANG -d LTO_CLANG_THIN -d LTO_CLANG_FULL
+          fi
+          make "${MAKE_ARGS[@]}" olddefconfig
+
+          # 3. Extra Flags
+          if [ -n "${{ env.extra_flags }}" ]; then
+            echo -e "\e[32mMenerapkan Extra Flags: ${{ env.extra_flags }}\e[0m"
+          fi
+          export KCFLAGS="-Wno-unknown-warning-option -Wno-default-const-init-var-unsafe -Wno-default-const-init-field-unsafe -Wno-unused-variable -Wno-unused-function -Wno-pointer-to-int-cast -Wno-pointer-bool-conversion -Wno-misleading-indentation -Wno-ignored-qualifiers ${{ env.extra_flags }}"
+
+          # 4. Kompilasi Kernel
+          echo -e "\e[36mMemulai kompilasi...\e[0m"
+          make -j$(nproc --all) "${MAKE_ARGS[@]}"
+
+          # 5. Persiapkan file AnyKernel & Zip
+          echo -e "\e[36mMenyiapkan file flashable zip...\e[0m"
+          mkdir -p artifact
+
+          if [ ! -d "./anykernel" ]; then
+            echo -e "\e[31mERROR: Folder 'anykernel' tidak ditemukan di root repo!\e[0m"
+            exit 1
+          fi
+
+          # Copy hasil build yang tersedia secara aman
+          [ -f "$ZIMAGE_DIR/Image.gz-dtb" ] && cp -fp "$ZIMAGE_DIR/Image.gz-dtb" ./anykernel/
+          [ -f "$ZIMAGE_DIR/Image.gz" ] && cp -fp "$ZIMAGE_DIR/Image.gz" ./anykernel/
+          [ -f "$ZIMAGE_DIR/Image" ] && cp -fp "$ZIMAGE_DIR/Image" ./anykernel/
+          [ -f "$ZIMAGE_DIR/dtbo.img" ] && cp -fp "$ZIMAGE_DIR/dtbo.img" ./anykernel/
+          [ -f "$ZIMAGE_DIR/dtb" ] && cp -fp "$ZIMAGE_DIR/dtb" ./anykernel/
+          [ -f "$ZIMAGE_DIR/dtb.img" ] && cp -fp "$ZIMAGE_DIR/dtb.img" ./anykernel/
+
+          cd ./anykernel
+          zip -r9 "../artifact/$ZIP_NAME.zip" * -x .git README.md *placeholder
           cd ..
-        elif [[ "${{ env.clang }}" == "ZyC Latest" ]]; then
-          CLANG_URL=$(curl -s https://api.github.com/repos/ZyCromerZ/Clang/releases/latest | grep "browser_download_url.*tar.gz" | cut -d '"' -f 4)
-          wget --fail -q "$CLANG_URL" -O clang.tar.gz
-          tar -xzf clang.tar.gz -C clang && rm -f clang.tar.gz
-        else
-          # AOSP Clang r487747c
-          CLANG_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r487747c.tar.gz"
-          wget --fail -q "$CLANG_URL" -O clang.tar.gz
-          tar -xzf clang.tar.gz -C clang && rm -f clang.tar.gz
-        fi
 
-        if [ ! -f "./clang/bin/clang" ]; then
-          echo -e "\e[31mERROR: Binary clang tidak ditemukan di ./clang/bin/clang!\e[0m"
-          exit 1
-        fi
-        ./clang/bin/clang --version
-
-    - name: Build Kernel
-      run: |
-        set -e
-        python3 - <<'PY'
-        from pathlib import Path
-
-        init_file = Path("KernelSU/kernel/core/init.c")
-        init_source = init_file.read_text()
-        imports = "\n".join((
-            "#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)",
-            'MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");',
-            'MODULE_IMPORT_NS("ANDROID_GKI_VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");',
-            "#else",
-            "MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);",
-            "#endif",
-        ))
-        guarded_imports = "\n".join((
-            "#if defined(MODULE_IMPORT_NS)",
-            "#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)",
-            'MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");',
-            'MODULE_IMPORT_NS("ANDROID_GKI_VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");',
-            "#else",
-            "MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);",
-            "#endif",
-            "#endif",
-        ))
-
-        if imports in init_source:
-            init_file.write_text(init_source.replace(imports, guarded_imports, 1))
-
-        incompatible_headers = (
-            "#include <linux/pgtable.h>\n",
-            '#include "linux/pgtable.h"\n',
-        )
-        for relative_path in (
-            "KernelSU/kernel/feature/sucompat.c",
-            "KernelSU/kernel/hook/riscv64/patch_memory.c",
-        ):
-            source_file = Path(relative_path)
-            source = source_file.read_text()
-            source_file.write_text(
-                "".join(line for line in source.splitlines(keepends=True)
-                        if line not in incompatible_headers)
-            )
-
-        for relative_path in (
-            "KernelSU/kernel/hook/arm64/patch_memory.c",
-            "KernelSU/kernel/hook/riscv64/patch_memory.c",
-            "KernelSU/kernel/hook/x86_64/patch_memory.c",
-        ):
-            source_file = Path(relative_path)
-            source = source_file.read_text()
-            source_file.write_text(source.replace(
-                "copy_to_kernel_nofault",
-                "probe_kernel_write",
-            ))
-
-        file_wrapper = Path("KernelSU/kernel/infra/file_wrapper.c")
-        source = file_wrapper.read_text()
-        iopoll_block = """#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
-static int ksu_wrapper_iopoll(struct kiocb *kiocb, struct io_comp_batch *icb, unsigned int v)
-{
-    struct ksu_file_wrapper *data = kiocb->ki_filp->private_data;
-    struct file *orig = data->orig;
-    kiocb->ki_filp = orig;
-    return orig->f_op->iopoll(kiocb, icb, v);
-}
-#else
-static int ksu_wrapper_iopoll(struct kiocb *kiocb, bool spin)
-{
-    struct ksu_file_wrapper *data = kiocb->ki_filp->private_data;
-    struct file *orig = data->orig;
-    kiocb->ki_filp = orig;
-    return orig->f_op->iopoll(kiocb, spin);
-}
-#endif
-
-"""
-        source = source.replace(iopoll_block, "")
-        source = source.replace(
-            "    p->ops.iopoll = fp->f_op->iopoll ? ksu_wrapper_iopoll : NULL;\n",
-            "",
-        )
-
-        remap_start = "static loff_t ksu_wrapper_remap_file_range"
-        remap_pos = source.find(remap_start)
-        if remap_pos >= 0:
-            remap_end = source.find("\n}\n", remap_pos)
-            if remap_end >= 0:
-                source = source[:remap_pos] + source[remap_end + 3:]
-        source = source.replace(
-            "    p->ops.remap_file_range = fp->f_op->remap_file_range ? ksu_wrapper_remap_file_range : NULL;\n",
-            "",
-        )
-        source = source.replace(
-            "    error = security_inode_init_security_anon(inode, &qname, context_inode);\n",
-            "    error = 0;\n",
-        )
-        file_wrapper.write_text(source)
-        PY
-        DIR=$(readlink -f .)
-        ZIMAGE_DIR="$DIR/out/arch/arm64/boot"
-        KERNEL_DEFCONFIG=alioth_defconfig
-
-        export PATH="$DIR/clang/bin:$PATH"
-        export ARCH=arm64
-        export SUBARCH=arm64
-        export KBUILD_COMPILER_STRING="$($DIR/clang/bin/clang --version | head -n 1 | perl -pe 's/\(http.*?\)//gs' | sed -e 's/  */ /g' -e 's/[[:space:]]*$//')"
-
-        MAKE_ARGS=(
-          O=out
-          ARCH=arm64
-          CC=clang
-          LD=ld.lld
-          AR=llvm-ar
-          NM=llvm-nm
-          OBJCOPY=llvm-objcopy
-          OBJDUMP=llvm-objdump
-          STRIP=llvm-strip
-          CLANG_TRIPLE=aarch64-linux-gnu-
-          CROSS_COMPILE=aarch64-linux-gnu-
-          CROSS_COMPILE_ARM32=arm-linux-gnueabi-
-        )
-
-        # 1. Konfigurasi Dasar
-        make "${MAKE_ARGS[@]}" $KERNEL_DEFCONFIG
-
-        # 2. Logika Optimasi LTO
-        echo -e "\e[33mMenerapkan konfigurasi LTO: ${{ env.lto_mode }}\e[0m"
-        if [[ "${{ env.lto_mode }}" == "Full LTO (Max Performance, Risiko Bootloop)" ]]; then
-          ./scripts/config --file out/.config -d LTO_NONE -e LTO_CLANG -e LTO_CLANG_FULL
-        elif [[ "${{ env.lto_mode }}" == "ThinLTO (Rekomendasi Gaming)" ]]; then
-          ./scripts/config --file out/.config -d LTO_NONE -e LTO_CLANG -e LTO_CLANG_THIN
-        else
-          ./scripts/config --file out/.config -e LTO_NONE -d LTO_CLANG -d LTO_CLANG_THIN -d LTO_CLANG_FULL
-        fi
-        make "${MAKE_ARGS[@]}" olddefconfig
-
-        # 3. Extra Flags
-        if [ -n "${{ env.extra_flags }}" ]; then
-          echo -e "\e[32mMenerapkan Extra Flags: ${{ env.extra_flags }}\e[0m"
-        fi
-        export KCFLAGS="-Wno-unknown-warning-option -Wno-default-const-init-var-unsafe -Wno-default-const-init-field-unsafe -Wno-unused-variable -Wno-unused-function -Wno-pointer-to-int-cast -Wno-pointer-bool-conversion -Wno-misleading-indentation -Wno-ignored-qualifiers ${{ env.extra_flags }}"
-
-        # 4. Kompilasi Kernel
-        echo -e "\e[36mMemulai kompilasi...\e[0m"
-        make -j$(nproc --all) "${MAKE_ARGS[@]}"
-
-        # 5. Persiapkan file AnyKernel & Zip
-        echo -e "\e[36mMenyiapkan file flashable zip...\e[0m"
-        mkdir -p artifact
-
-        if [ ! -d "./anykernel" ]; then
-          echo -e "\e[31mERROR: Folder 'anykernel' tidak ditemukan di root repo!\e[0m"
-          exit 1
-        fi
-
-        # Copy hasil build yang tersedia secara aman
-        [ -f "$ZIMAGE_DIR/Image.gz-dtb" ] && cp -fp "$ZIMAGE_DIR/Image.gz-dtb" ./anykernel/
-        [ -f "$ZIMAGE_DIR/Image.gz" ] && cp -fp "$ZIMAGE_DIR/Image.gz" ./anykernel/
-        [ -f "$ZIMAGE_DIR/Image" ] && cp -fp "$ZIMAGE_DIR/Image" ./anykernel/
-        [ -f "$ZIMAGE_DIR/dtbo.img" ] && cp -fp "$ZIMAGE_DIR/dtbo.img" ./anykernel/
-        [ -f "$ZIMAGE_DIR/dtb" ] && cp -fp "$ZIMAGE_DIR/dtb" ./anykernel/
-        [ -f "$ZIMAGE_DIR/dtb.img" ] && cp -fp "$ZIMAGE_DIR/dtb.img" ./anykernel/
-
-        cd ./anykernel
-        zip -r9 "../artifact/$ZIP_NAME.zip" * -x .git README.md *placeholder
-        cd ..
-
-    - name: Upload Kernel Artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: ${{ env.ZIP_NAME }}
-        path: artifact/*.zip
-        include-hidden-files: true
+      - name: Upload Kernel Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ZIP_NAME }}
+          path: artifact/*.zip
+          include-hidden-files: true
