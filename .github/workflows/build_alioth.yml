@@ -13,7 +13,7 @@ on:
           - alioth
       ROM:
         description: 'ROM Type (MIUI/AOSP)'
-        default: 'MIUI'
+        default: 'AOSP'
         required: true
         type: choice
         options:
@@ -25,11 +25,9 @@ on:
         default: 'Neutron Stable'
         type: choice
         options:
-          - 'ZyC Stable'
-          - 'WeebX Stable'
           - 'Neutron Stable'
-          - 'Proton Clang'
-          - 'AOSP Clang (Default)'
+          - 'ZyC Latest'
+          - 'AOSP Clang'
       lto_mode:
         description: 'Optimization Mode (LTO)'
         required: true
@@ -40,7 +38,7 @@ on:
           - 'ThinLTO (Rekomendasi Gaming)'
           - 'No LTO (Paling Stabil)'
       extra_flags:
-        description: 'Extra Compiler Flags (Gaming: -O3 -mllvm -polly)'
+        description: 'Extra Compiler Flags (Contoh: -O3)'
         required: false
         default: ''
         type: string
@@ -76,6 +74,7 @@ jobs:
       clang: ${{ inputs.clang || github.event.inputs.clang }}
       lto_mode: ${{ inputs.lto_mode || github.event.inputs.lto_mode }}
       extra_flags: ${{ inputs.extra_flags || github.event.inputs.extra_flags }}
+
     steps:
     - name: Checkout repository
       uses: actions/checkout@v4
@@ -84,90 +83,109 @@ jobs:
         fetch-depth: 1
         submodules: 'recursive'
 
-    - name: Set up environment
+    - name: Install Dependencies
       run: |
-        # Setup artifact name
+        sudo apt-get update
+        sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev libssl-dev lld python3 python-is-python3 tar unzip wget zip zstd
+
+    - name: Set up Clang & Environment
+      run: |
+        set -e
         TIME="$(date "+%Y%m%d%H%M")"
         ZIP_NAME="RealKing-${CODENAME}-${ROM}-${TIME}"
         echo "ZIP_NAME=$ZIP_NAME" >> $GITHUB_ENV
 
-        # Setup clang (Menggunakan Direct Link Resmi agar tidak error 404)
+        mkdir -p clang
         echo -e "\e[34mMengunduh Clang: ${{ env.clang }}...\e[0m"
-        if [[ "${{ env.clang }}" == "ZyC Stable" ]]; then
-          CLANG_URL="https://github.com/ZyCromerZ/Clang/releases/download/20240112-release/Clang-20240112.tar.gz"
-        elif [[ "${{ env.clang }}" == "WeebX Stable" ]]; then
-          CLANG_URL="https://github.com/XSans0/WeebX-Clang/releases/download/WeebX-Clang-18.0.0-release/WeebX-Clang-18.0.0.tar.gz"
-        elif [[ "${{ env.clang }}" == "Neutron Stable" ]]; then
-          CLANG_URL="https://github.com/Neutron-Toolchains/clang-build-catalogue/releases/download/06092026/neutron-clang-06092026.tar.gz"
-        elif [[ "${{ env.clang }}" == "Proton Clang" ]]; then
-          CLANG_URL="https://github.com/kdrag0n/proton-clang/archive/refs/tags/20210526.tar.gz"
+
+        if [[ "${{ env.clang }}" == "Neutron Stable" ]]; then
+          cd clang
+          bash <(curl -s "https://raw.githubusercontent.com/Neutron-Toolchains/antman/main/antman") -S
+          cd ..
+        elif [[ "${{ env.clang }}" == "ZyC Latest" ]]; then
+          CLANG_URL=$(curl -s https://api.github.com/repos/ZyCromerZ/Clang/releases/latest | grep "browser_download_url.*tar.gz" | cut -d '"' -f 4)
+          wget --fail -q "$CLANG_URL" -O clang.tar.gz
+          tar -xzf clang.tar.gz -C clang && rm -f clang.tar.gz
         else
-          echo "Menggunakan AOSP Clang Default..."
-          CLANG_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/master/clang-r487747c.tar.gz"
+          # AOSP Clang r487747c
+          CLANG_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r487747c.tar.gz"
+          wget --fail -q "$CLANG_URL" -O clang.tar.gz
+          tar -xzf clang.tar.gz -C clang && rm -f clang.tar.gz
         fi
 
-        wget "$CLANG_URL" -qO "clang.tar.gz"
-        mkdir clang && tar -xvf clang.tar.gz -C clang && rm -rf clang.tar.gz
+        # Verifikasi binary clang berhasil terpasang
+        if [ ! -f "./clang/bin/clang" ]; then
+          echo -e "\e[31mERROR: Binary clang tidak ditemukan di ./clang/bin/clang!\e[0m"
+          exit 1
+        fi
+        ./clang/bin/clang --version
 
-    - name: Build kernel
+    - name: Build Kernel
       run: |
-        # Define variables
+        set -e
         DIR=$(readlink -f .)
-        ZIMAGE_DIR="$(pwd)/out/arch/arm64/boot"
+        ZIMAGE_DIR="$DIR/out/arch/arm64/boot"
         KERNEL_DEFCONFIG=alioth_defconfig
-        BUILD_START=$(date +"%s")
-        
+
         export PATH="$DIR/clang/bin:$PATH"
         export ARCH=arm64
         export SUBARCH=arm64
         export KBUILD_COMPILER_STRING="$($DIR/clang/bin/clang --version | head -n 1 | perl -pe 's/\(http.*?\)//gs' | sed -e 's/  */ /g' -e 's/[[:space:]]*$//')"
 
-        # 1. Konfigurasi Dasar
-        make $KERNEL_DEFCONFIG O=out CC=clang
+        MAKE_ARGS=(
+          O=out
+          ARCH=arm64
+          CC=clang
+          LLVM=1
+          LLVM_IAS=1
+          CROSS_COMPILE=aarch64-linux-gnu-
+          CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+        )
 
-        # 2. Logika Optimasi LTO (Advanced)
+        # 1. Konfigurasi Dasar
+        make "${MAKE_ARGS[@]}" $KERNEL_DEFCONFIG
+
+        # 2. Logika Optimasi LTO
         echo -e "\e[33mMenerapkan konfigurasi LTO: ${{ env.lto_mode }}\e[0m"
         if [[ "${{ env.lto_mode }}" == "Full LTO (Max Performance, Risiko Bootloop)" ]]; then
           ./scripts/config --file out/.config -d LTO_NONE -e LTO_CLANG -e LTO_CLANG_FULL
         elif [[ "${{ env.lto_mode }}" == "ThinLTO (Rekomendasi Gaming)" ]]; then
           ./scripts/config --file out/.config -d LTO_NONE -e LTO_CLANG -e LTO_CLANG_THIN
         else
-          ./scripts/config --file out/.config -e LTO_NONE -d LTO_CLANG
+          ./scripts/config --file out/.config -e LTO_NONE -d LTO_CLANG -d LTO_CLANG_THIN -d LTO_CLANG_FULL
         fi
-        make olddefconfig O=out CC=clang
+        make "${MAKE_ARGS[@]}" olddefconfig
 
-        # 3. Extra Flags (Gaming Tweaks)
+        # 3. Extra Flags
         if [ -n "${{ env.extra_flags }}" ]; then
           echo -e "\e[32mMenerapkan Extra Flags: ${{ env.extra_flags }}\e[0m"
           export KCFLAGS="${{ env.extra_flags }}"
         fi
 
-        # 4. Kernel Compilation
+        # 4. Kompilasi Kernel
         echo -e "\e[36mMemulai kompilasi...\e[0m"
-        make -j$(nproc --all) O=out CC=clang ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- NM=llvm-nm OBJDUMP=llvm-objdump STRIP=llvm-strip
+        make -j$(nproc --all) "${MAKE_ARGS[@]}"
 
         # 5. Persiapkan file AnyKernel & Zip
         echo -e "\e[36mMenyiapkan file flashable zip...\e[0m"
         mkdir -p artifact
-        
-        # Pastikan folder anykernel ada
+
         if [ ! -d "./anykernel" ]; then
           echo -e "\e[31mERROR: Folder 'anykernel' tidak ditemukan di root repo!\e[0m"
           exit 1
         fi
 
-        # Copy hasil build kernel ke folder anykernel
-        cp -fp $ZIMAGE_DIR/Image.gz ./anykernel/
-        cp -fp $ZIMAGE_DIR/dtbo.img ./anykernel/
-        cp -fp $ZIMAGE_DIR/dtb ./anykernel/
-        
-        # Pindah ke folder anykernel dan zip isinya
+        # Copy hasil build yang tersedia secara aman
+        [ -f "$ZIMAGE_DIR/Image.gz-dtb" ] && cp -fp "$ZIMAGE_DIR/Image.gz-dtb" ./anykernel/
+        [ -f "$ZIMAGE_DIR/Image.gz" ] && cp -fp "$ZIMAGE_DIR/Image.gz" ./anykernel/
+        [ -f "$ZIMAGE_DIR/Image" ] && cp -fp "$ZIMAGE_DIR/Image" ./anykernel/
+        [ -f "$ZIMAGE_DIR/dtbo.img" ] && cp -fp "$ZIMAGE_DIR/dtbo.img" ./anykernel/
+        [ -f "$ZIMAGE_DIR/dtb" ] && cp -fp "$ZIMAGE_DIR/dtb" ./anykernel/
+        [ -f "$ZIMAGE_DIR/dtb.img" ] && cp -fp "$ZIMAGE_DIR/dtb.img" ./anykernel/
+
         cd ./anykernel
-        zip -r9 "../$ZIP_NAME.zip" *
+        zip -r9 "../artifact/$ZIP_NAME.zip" * -x .git README.md *placeholder
         cd ..
-        
-        # Pindahkan zip ke folder artifact
-        mv $ZIP_NAME.zip artifact/
 
     - name: Upload Kernel Artifact
       uses: actions/upload-artifact@v4
