@@ -86,7 +86,7 @@ jobs:
     - name: Install Dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev libssl-dev lld python3 python-is-python3 tar unzip wget zip zstd
+        sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev libssl-dev lld python3 python-is-python3 tar unzip wget zip zstd binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
 
     - name: Set up Clang & Environment
       run: |
@@ -113,7 +113,6 @@ jobs:
           tar -xzf clang.tar.gz -C clang && rm -f clang.tar.gz
         fi
 
-        # Verifikasi binary clang berhasil terpasang
         if [ ! -f "./clang/bin/clang" ]; then
           echo -e "\e[31mERROR: Binary clang tidak ditemukan di ./clang/bin/clang!\e[0m"
           exit 1
@@ -136,8 +135,13 @@ jobs:
           O=out
           ARCH=arm64
           CC=clang
-          LLVM=1
-          LLVM_IAS=1
+          LD=ld.lld
+          AR=llvm-ar
+          NM=llvm-nm
+          OBJCOPY=llvm-objcopy
+          OBJDUMP=llvm-objdump
+          STRIP=llvm-strip
+          CLANG_TRIPLE=aarch64-linux-gnu-
           CROSS_COMPILE=aarch64-linux-gnu-
           CROSS_COMPILE_ARM32=arm-linux-gnueabi-
         )
