@@ -175,6 +175,49 @@ jobs:
                 "copy_to_kernel_nofault",
                 "probe_kernel_write",
             ))
+
+        file_wrapper = Path("KernelSU/kernel/infra/file_wrapper.c")
+        source = file_wrapper.read_text()
+        iopoll_block = """#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
+static int ksu_wrapper_iopoll(struct kiocb *kiocb, struct io_comp_batch *icb, unsigned int v)
+{
+    struct ksu_file_wrapper *data = kiocb->ki_filp->private_data;
+    struct file *orig = data->orig;
+    kiocb->ki_filp = orig;
+    return orig->f_op->iopoll(kiocb, icb, v);
+}
+#else
+static int ksu_wrapper_iopoll(struct kiocb *kiocb, bool spin)
+{
+    struct ksu_file_wrapper *data = kiocb->ki_filp->private_data;
+    struct file *orig = data->orig;
+    kiocb->ki_filp = orig;
+    return orig->f_op->iopoll(kiocb, spin);
+}
+#endif
+
+"""
+        source = source.replace(iopoll_block, "")
+        source = source.replace(
+            "    p->ops.iopoll = fp->f_op->iopoll ? ksu_wrapper_iopoll : NULL;\n",
+            "",
+        )
+
+        remap_start = "static loff_t ksu_wrapper_remap_file_range"
+        remap_pos = source.find(remap_start)
+        if remap_pos >= 0:
+            remap_end = source.find("\n}\n", remap_pos)
+            if remap_end >= 0:
+                source = source[:remap_pos] + source[remap_end + 3:]
+        source = source.replace(
+            "    p->ops.remap_file_range = fp->f_op->remap_file_range ? ksu_wrapper_remap_file_range : NULL;\n",
+            "",
+        )
+        source = source.replace(
+            "    error = security_inode_init_security_anon(inode, &qname, context_inode);\n",
+            "    error = 0;\n",
+        )
+        file_wrapper.write_text(source)
         PY
         DIR=$(readlink -f .)
         ZIMAGE_DIR="$DIR/out/arch/arm64/boot"
