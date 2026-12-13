@@ -206,7 +206,7 @@ jobs:
         if [ -n "${{ env.extra_flags }}" ]; then
           echo -e "\e[32mMenerapkan Extra Flags: ${{ env.extra_flags }}\e[0m"
         fi
-        export KCFLAGS="-Wno-default-const-init-var-unsafe -Wno-default-const-init-field-unsafe -Wno-unused-variable -Wno-unused-function -Wno-pointer-to-int-cast -Wno-pointer-bool-conversion -Wno-misleading-indentation -Wno-discarded-qualifiers ${{ env.extra_flags }}"
+        export KCFLAGS="-Wno-unknown-warning-option -Wno-default-const-init-var-unsafe -Wno-default-const-init-field-unsafe -Wno-unused-variable -Wno-unused-function -Wno-pointer-to-int-cast -Wno-pointer-bool-conversion -Wno-misleading-indentation -Wno-ignored-qualifiers ${{ env.extra_flags }}"
 
         # 4. Kompilasi Kernel
         echo -e "\e[36mMemulai kompilasi...\e[0m"
