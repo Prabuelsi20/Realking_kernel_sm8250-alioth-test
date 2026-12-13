@@ -122,6 +122,34 @@ jobs:
     - name: Build Kernel
       run: |
         set -e
+        python3 - <<'PY'
+        from pathlib import Path
+
+        source_file = Path("KernelSU/kernel/core/init.c")
+        source = source_file.read_text()
+        imports = "\n".join((
+            "#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)",
+            'MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");',
+            'MODULE_IMPORT_NS("ANDROID_GKI_VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");',
+            "#else",
+            "MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);",
+            "#endif",
+        ))
+        guarded_imports = "\n".join((
+            "#if defined(MODULE_IMPORT_NS)",
+            "#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)",
+            'MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");',
+            'MODULE_IMPORT_NS("ANDROID_GKI_VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");',
+            "#else",
+            "MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);",
+            "#endif",
+            "#endif",
+        ))
+
+        if source.count(imports) != 1:
+            raise SystemExit("Could not locate the expected KernelSU namespace imports")
+        source_file.write_text(source.replace(imports, guarded_imports, 1))
+        PY
         DIR=$(readlink -f .)
         ZIMAGE_DIR="$DIR/out/arch/arm64/boot"
         KERNEL_DEFCONFIG=alioth_defconfig
