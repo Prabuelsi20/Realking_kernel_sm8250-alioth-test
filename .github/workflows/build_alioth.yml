@@ -304,6 +304,30 @@ jobs:
               )
               Path(relative_path).write_text(selinux_source)
 
+          selinux_rules = Path("KernelSU/kernel/selinux/rules.c")
+          rules_source = selinux_rules.read_text()
+          rules_source = rules_source.replace(
+              "struct selinux_policy *backup_sepolicy;\n",
+              "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 13, 0)\n"
+              "struct selinux_policy *backup_sepolicy;\n",
+              1,
+          )
+          rules_source += (
+              "\n#else\n"
+              "void apply_kernelsu_rules(void)\n"
+              "{\n"
+              "    pr_info(\"KernelSU SELinux policy rules disabled on this kernel\\n\");\n"
+              "}\n\n"
+              "int handle_sepolicy(void __user *user_data, u64 data_len)\n"
+              "{\n"
+              "    (void)user_data;\n"
+              "    (void)data_len;\n"
+              "    return -EOPNOTSUPP;\n"
+              "}\n"
+              "#endif\n"
+          )
+          selinux_rules.write_text(rules_source)
+
           for relative_path in (
               "KernelSU/kernel/hook/arm64/patch_memory.c",
               "KernelSU/kernel/hook/riscv64/patch_memory.c",
