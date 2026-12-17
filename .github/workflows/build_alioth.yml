@@ -252,6 +252,16 @@ jobs:
               1,
           ))
 
+          app_profile = Path("KernelSU/kernel/policy/app_profile.c")
+          app_profile_source = app_profile.read_text()
+          app_profile.write_text(app_profile_source.replace(
+              "    atomic_set(&current->seccomp.filter_count, 0);\n",
+              "#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 11, 0)\n"
+              "    atomic_set(&current->seccomp.filter_count, 0);\n"
+              "#endif\n",
+              1,
+          ))
+
           for relative_path in (
               "KernelSU/kernel/hook/arm64/patch_memory.c",
               "KernelSU/kernel/hook/riscv64/patch_memory.c",
