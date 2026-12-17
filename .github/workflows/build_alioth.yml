@@ -149,6 +149,32 @@ jobs:
           if imports in init_source:
               init_file.write_text(init_source.replace(imports, guarded_imports, 1))
 
+          seccomp_cache = Path("KernelSU/kernel/infra/seccomp_cache.c")
+          seccomp_source = seccomp_cache.read_text()
+          seccomp_marker = '#include "infra/seccomp_cache.h"\n'
+          if '#ifndef SECCOMP_ARCH_NATIVE_NR' not in seccomp_source:
+              seccomp_patch = (
+                  "#ifndef SECCOMP_ARCH_NATIVE_NR\n"
+                  "void ksu_seccomp_clear_cache(struct seccomp_filter *filter, int nr)\n"
+                  "{\n"
+                  "    (void)filter;\n"
+                  "    (void)nr;\n"
+                  "}\n\n"
+                  "void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr)\n"
+                  "{\n"
+                  "    (void)filter;\n"
+                  "    (void)nr;\n"
+                  "}\n"
+                  "#else\n"
+              )
+              seccomp_source = seccomp_source.replace(
+                  seccomp_marker,
+                  seccomp_marker + seccomp_patch,
+                  1,
+              )
+              seccomp_source += "\n#endif /* SECCOMP_ARCH_NATIVE_NR */\n"
+          seccomp_cache.write_text(seccomp_source)
+
           incompatible_headers = (
               "#include <linux/pgtable.h>\n",
               '#include "linux/pgtable.h"\n',
