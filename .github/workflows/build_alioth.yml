@@ -278,6 +278,17 @@ jobs:
           )
           ksud_integration.write_text(ksud_source)
 
+          selinux_inode = Path("KernelSU/kernel/selinux/inode.c")
+          selinux_source = selinux_inode.read_text()
+          selinux_source = selinux_source.replace(
+              "    return selinux_inode(inode);\n",
+              "    if (!inode || !inode->i_security)\n"
+              "        return NULL;\n"
+              "    return (struct inode_security_struct *)inode->i_security;\n",
+              1,
+          )
+          selinux_inode.write_text(selinux_source)
+
           for relative_path in (
               "KernelSU/kernel/hook/arm64/patch_memory.c",
               "KernelSU/kernel/hook/riscv64/patch_memory.c",
