@@ -198,6 +198,52 @@ jobs:
                           if line not in incompatible_headers)
               )
 
+          pkg_observer = Path("KernelSU/kernel/manager/pkg_observer.c")
+          pkg_source = pkg_observer.read_text()
+          pkg_source = pkg_source.replace(
+              "task_work_add(current, cb, TWA_RESUME)",
+              "task_work_add(current, cb, true)",
+          )
+          legacy_handler = """static int ksu_handle_event_legacy(struct fsnotify_group *group,
+                                                struct inode *inode,
+                                                u32 mask, const void *data,
+                                                int data_type,
+                                                const unsigned char *file_name,
+                                                u32 cookie,
+                                                struct fsnotify_iter_info *iter_info)
+          {
+              if (mask & FS_ISDIR)
+                  return 0;
+              if (file_name && !memcmp(file_name, "packages.list", 13))
+                  ksu_defer_track_throne();
+              return 0;
+          }
+
+          """
+          if "ksu_handle_event_legacy" not in pkg_source:
+              pkg_source = pkg_source.replace(
+                  "static void ksu_free_mark",
+                  legacy_handler + "static void ksu_free_mark",
+                  1,
+              )
+          pkg_ops = """static const struct fsnotify_ops ksu_ops = {
+              #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
+                  .handle_inode_event = ksu_handle_inode_event,
+              #else
+                  .handle_event = ksu_handle_event_legacy,
+              #endif
+                  .free_mark = ksu_free_mark,
+          };
+          """
+          pkg_source = pkg_source.replace(
+              """static const struct fsnotify_ops ksu_ops = {
+              .handle_inode_event = ksu_handle_inode_event,
+              .free_mark = ksu_free_mark,
+          };""",
+              pkg_ops,
+          )
+          pkg_observer.write_text(pkg_source)
+
           for relative_path in (
               "KernelSU/kernel/hook/arm64/patch_memory.c",
               "KernelSU/kernel/hook/riscv64/patch_memory.c",
