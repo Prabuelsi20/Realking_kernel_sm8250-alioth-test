@@ -290,6 +290,21 @@ jobs:
           selinux_inode.write_text(selinux_source)
 
           for relative_path in (
+              "KernelSU/kernel/selinux/selinux.c",
+              "KernelSU/kernel/feature/selinux_hide.c",
+          ):
+              selinux_source = Path(relative_path).read_text()
+              selinux_source = selinux_source.replace(
+                  "selinux_cred(cred)",
+                  "cred->security",
+              )
+              selinux_source = selinux_source.replace(
+                  "selinux_cred(new)",
+                  "new->security",
+              )
+              Path(relative_path).write_text(selinux_source)
+
+          for relative_path in (
               "KernelSU/kernel/hook/arm64/patch_memory.c",
               "KernelSU/kernel/hook/riscv64/patch_memory.c",
               "KernelSU/kernel/hook/x86_64/patch_memory.c",
