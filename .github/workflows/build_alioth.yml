@@ -244,6 +244,14 @@ jobs:
           )
           pkg_observer.write_text(pkg_source)
 
+          allowlist = Path("KernelSU/kernel/policy/allowlist.c")
+          allowlist_source = allowlist.read_text()
+          allowlist.write_text(allowlist_source.replace(
+              "        fallthrough;\n",
+              "        /* fallthrough */\n",
+              1,
+          ))
+
           for relative_path in (
               "KernelSU/kernel/hook/arm64/patch_memory.c",
               "KernelSU/kernel/hook/riscv64/patch_memory.c",
