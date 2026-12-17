@@ -175,6 +175,14 @@ jobs:
               seccomp_source += "\n#endif /* SECCOMP_ARCH_NATIVE_NR */\n"
           seccomp_cache.write_text(seccomp_source)
 
+          su_mount_ns = Path("KernelSU/kernel/infra/su_mount_ns.c")
+          su_mount_source = su_mount_ns.read_text()
+          su_mount_source = su_mount_source.replace(
+              "#include <uapi/linux/mount.h>\n",
+              "#include <linux/mount.h>\n",
+          )
+          su_mount_ns.write_text(su_mount_source)
+
           incompatible_headers = (
               "#include <linux/pgtable.h>\n",
               '#include "linux/pgtable.h"\n',
