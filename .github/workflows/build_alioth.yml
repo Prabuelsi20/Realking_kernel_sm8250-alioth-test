@@ -262,6 +262,22 @@ jobs:
               1,
           ))
 
+          ksud_integration = Path("KernelSU/kernel/runtime/ksud_integration.c")
+          ksud_source = ksud_integration.read_text()
+          ksud_source = ksud_source.replace(
+              "strncpy_from_user_nofault(buf, p, buf_len)",
+              "strncpy_from_user(buf, p, buf_len)",
+          )
+          ksud_source = ksud_source.replace(
+              "if (!copy_from_user_nofault(&size, st_size_ptr, sizeof(long))) {",
+              "if (probe_user_read(&size, st_size_ptr, sizeof(long)) == 0) {",
+          )
+          ksud_source = ksud_source.replace(
+              "if (!copy_to_user_nofault(st_size_ptr, &new_size, sizeof(long))) {",
+              "if (probe_user_write(st_size_ptr, &new_size, sizeof(long)) == 0) {",
+          )
+          ksud_integration.write_text(ksud_source)
+
           for relative_path in (
               "KernelSU/kernel/hook/arm64/patch_memory.c",
               "KernelSU/kernel/hook/riscv64/patch_memory.c",
